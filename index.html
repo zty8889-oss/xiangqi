@@ -658,6 +658,7 @@
   let checkSq = -1;
   let lastInfo = null;
   let flip = false;   // 棋盘翻转（玩家执黑时黑方在下）
+  let gen = 0;        // 局面代号，用于丢弃过期的 AI 计算
 
   const prefs = {
     level: 'easy',
@@ -1067,7 +1068,9 @@
     setStatus('AI 思考中…', 'think');
     const key = prefs.level;
     const cfg = LEVELS[key];
+    const myGen = gen;
     setTimeout(function () {
+      if (myGen !== gen) return;   // 已重开/换手，丢弃旧计算
       let res = null;
       try {
         res = E.chooseMove(board, turnRed, cfg);
@@ -1104,6 +1107,7 @@
   }
 
   function newGame() {
+    gen++;
     board = E.initBoard();
     flip = !humanRed;
     turnRed = true;
