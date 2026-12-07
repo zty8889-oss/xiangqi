@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0f1218">
+<title>中国象棋 · 人机对战</title>
+<style>
+  :root{
+    --bg:#0f1218;
+    --panel:#161c26;
+    --line:#28313f;
+    --text:#e9eef7;
+    --muted:#8b98ad;
+    --gold:#e0b25c;
+    --red:#d94b3f;
+    --green:#3fbf7f;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0}
+  body{
+    min-height:100dvh;
+    background:
+      radial-gradient(1000px 600px at 15% 0%, rgba(58,84,128,.22), transparent 60%),
+      radial-gradient(900px 600px at 85% 100%, rgba(126,84,50,.20), transparent 60%),
+      var(--bg);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:16px;
+  }
+  .app{
+    display:flex;
+    gap:18px;
+    align-items:flex-start;
+    max-width:100%;
+  }
+  .game{display:flex;flex-direction:column;gap:12px}
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .title{font-size:17px;font-weight:700;letter-spacing:.5px;display:flex;align-items:baseline;gap:8px}
+  .title .sub{font-size:11px;font-weight:400;color:var(--muted);letter-spacing:2px}
+  .status{
+    display:inline-flex;align-items:center;
+    font-size:12.5px;color:var(--muted);
+    padding:6px 12px;border-radius:999px;
+    background:#1a212d;border:1px solid var(--line);
+    white-space:nowrap;
+    transition:color .2s,border-color .2s,background .2s;
+  }
+  .status.think::before{
+    content:"";width:9px;height:9px;margin-right:7px;border-radius:50%;
+    border:2px solid rgba(224,178,92,.28);border-top-color:#e0b25c;
+    animation:spin .8s linear infinite;
+  }
+  .status.think{color:#ffd98a;border-color:rgba(224,178,92,.45);background:rgba(224,178,92,.10)}
+  .status.good{color:#7ce0ad;border-color:rgba(63,191,127,.45);background:rgba(63,191,127,.10)}
+  .status.bad{color:#ff9b8f;border-color:rgba(217,75,63,.5);background:rgba(217,75,63,.12)}
+
+  .board-wrap{position:relative;line-height:0;border-radius:14px;box-shadow:0 22px 48px rgba(0,0,0,.55),0 2px 0 rgba(255,255,255,.06) inset}
+  canvas{display:block;border-radius:14px;touch-action:manipulation}
+
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  .controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  button{
+    font-family:inherit;font-size:13px;
+    color:#dbe4f0;background:#1e2632;
+    border:1px solid #2e3a4c;border-radius:10px;
+    padding:9px 15px;cursor:pointer;
+    transition:background .15s,border-color .15s,transform .06s;
+  }
+  button:hover{background:#26303e;border-color:#3b4a60}
+  button:active{transform:translateY(1px)}
+  .switch{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);cursor:pointer;user-select:none}
+  .switch input{accent-color:#e0b25c;width:15px;height:15px}
+
+  .panel{
+    width:272px;flex:0 0 auto;
+    background:linear-gradient(180deg,#171e28,#12161e);
+    border:1px solid var(--line);border-radius:16px;
+    padding:14px;
+    display:flex;flex-direction:column;gap:10px;
+    box-shadow:0 18px 40px rgba(0,0,0,.35);
+    max-height:calc(100dvh - 32px);
+  }
+  .panel-title{font-size:11px;letter-spacing:2.5px;color:#6d7b90;margin-top:2px}
+  .levels{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .level-btn{
+    padding:9px 2px;font-size:13px;border-radius:9px;
+    background:#1a222e;border:1px solid #2a3547;color:#a9b6c9;
+  }
+  .level-btn:hover{background:#212b39}
+  .level-btn.active{
+    color:#ffd98a;border-color:rgba(224,178,92,.7);
+    background:rgba(224,178,92,.13);
+    box-shadow:0 0 0 1px rgba(224,178,92,.2) inset;
+  }
+  .level-desc{font-size:12px;line-height:1.6;color:var(--muted);min-height:38px}
+  .moves{
+    flex:1;overflow-y:auto;max-height:270px;min-height:90px;
+    font-size:13px;padding-right:2px;
+  }
+  .moves::-webkit-scrollbar{width:6px}
+  .moves::-webkit-scrollbar-thumb{background:#2c374a;border-radius:3px}
+  .mv{display:grid;grid-template-columns:30px 1fr 1fr;gap:4px;padding:4px 0;border-bottom:1px dashed rgba(255,255,255,.05)}
+  .mv .no{color:#5b6879}
+  .mv .r{color:#ff8f80}
+  .mv .b{color:#8fd0ff}
+  .empty{color:#4f5b6d;font-size:12.5px;padding:6px 0}
+  .stats{font-size:11px;color:#69778c;min-height:14px;line-height:1.5}
+  .foot{font-size:11px;color:#4c586a;letter-spacing:.5px}
+  .foot b{color:#8b98ad;font-weight:500}
+
+  @media (max-width:880px){
+    body{align-items:flex-start;padding:12px}
+    .app{flex-direction:column;align-items:center;gap:12px}
+    .panel{width:min(100%,520px);max-height:none}
+    .moves{max-height:160px}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="game">
+    <div class="topbar">
+      <div class="title">🀄 中国象棋 <span class="sub">人机对战</span></div>
+      <div class="status" id="status">轮到你走棋</div>
+    </div>
+    <div class="board-wrap">
+      <canvas id="board"></canvas>
+    </div>
+    <div class="controls">
+      <button id="btnNew">重新开始</button>
+      <button id="btnUndo">悔棋</button>
+      <button id="btnFlip">换个先手</button>
+      <label class="switch"><input type="checkbox" id="chkSound" checked>音效</label>
+      <label class="switch"><input type="checkbox" id="chkHint" checked>提示走法</label>
+    </div>
+  </div>
+
+  <aside class="panel">
+    <div class="panel-title">AI 等级</div>
+    <div class="levels" id="levels"></div>
+    <div class="level-desc" id="levelDesc"></div>
+    <div class="panel-title">棋谱</div>
+    <div class="moves" id="moves"></div>
+    <div class="stats" id="stats"></div>
+    <div class="foot">小左出品 · <b>点棋子 → 点落点</b></div>
+  </aside>
+</div>
+
+<script>/*__ENGINE__*/</script>
+<script>/*__APP__*/</script>
+</body>
+</html>
