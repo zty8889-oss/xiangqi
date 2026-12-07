@@ -30,6 +30,8 @@
   let checkSq = -1;
   let lastInfo = null;
   let flip = false;   // 棋盘翻转（玩家执黑时黑方在下）
+  let posHashes = []; // 局面哈希序列（重复局面判断）
+  let lastCapPly = 0; // 最近一次吃子的手数（60 回合规则）
   let gen = 0;        // 局面代号，用于丢弃过期的 AI 计算
 
   const prefs = {
@@ -394,7 +396,40 @@
   }
 
   /* ---------- 游戏流程 ---------- */
+  // 重复局面 / 60 回合规则：防止“来回捉子”无限循环
+  function detectLoop() {
+    if (history.length - lastCapPly >= 120) return { type: 'draw', text: '60 回合无吃子，和棋' };
+    const cur = posHashes[posHashes.length - 1];
+    const idxs = [];
+    for (let i = 0; i < posHashes.length; i++) if (posHashes[i] === cur) idxs.push(i);
+    if (idxs.length < 3) return null;
+    const start = idxs[0];
+    let redM = 0, redC = 0, blkM = 0, blkC = 0;
+    for (let i = start; i < history.length; i++) {
+      const h = history[i];
+      if (h.red) { redM++; if (h.check) redC++; } else { blkM++; if (h.check) blkC++; }
+    }
+    const redAll = redM > 0 && redC === redM;
+    const blkAll = blkM > 0 && blkC === blkM;
+    if (redAll && !blkAll) return { type: 'lose', side: 'red', text: '红方长将，判负' };
+    if (blkAll && !redAll) return { type: 'lose', side: 'black', text: '黑方长将，判负' };
+    return { type: 'draw', text: '三次重复局面，和棋' };
+  }
+
   function checkState() {
+    const loop = detectLoop();
+    if (loop) {
+      gameOver = true;
+      if (loop.type === 'draw') {
+        setStatus(loop.text + '（无胜负）', 'bad');
+      } else {
+        const humanLost = (loop.side === 'red') === humanRed;
+        setStatus(loop.text + '，' + (humanLost ? 'AI 获胜 😵' : '你赢了 🎉'), humanLost ? 'bad' : 'good');
+      }
+      sound('check');
+      render();
+      return;
+    }
     cachedLegal = E.legalMoves(board, turnRed);
     const inChk = E.inCheck(board, turnRed);
     const ks = E.findKing(board, turnRed);
@@ -422,9 +457,13 @@
     const notation = moveToChinese(board, m, turnRed);
     const cap = E.mCap(m);
     E.doMove(board, m);
-    history.push({ move: m, notation: notation, red: turnRed, cap: cap });
-    lastMove = m;
+    const moverRed = turnRed;
     turnRed = !turnRed;
+    const gaveCheck = E.inCheck(board, turnRed);
+    history.push({ move: m, notation: notation, red: moverRed, cap: cap, check: gaveCheck });
+    posHashes.push(E.hashOf(board, turnRed));
+    if (cap) lastCapPly = history.length;
+    lastMove = m;
     selected = -1;
     selMoves = [];
     cachedLegal = null;
@@ -445,7 +484,7 @@
       if (myGen !== gen) return;   // 已重开/换手，丢弃旧计算
       let res = null;
       try {
-        res = E.chooseMove(board, turnRed, cfg);
+        res = E.chooseMove(board, turnRed, Object.assign({ recent: posHashes.slice(-30) }, cfg));
       } catch (err) {
         res = null;
       }
@@ -492,6 +531,8 @@
     lastMove = null;
     checkSq = -1;
     lastInfo = null;
+    posHashes = [E.hashOf(board, true)];
+    lastCapPly = 0;
     updateMoves();
     updateStats();
     render();
@@ -510,6 +551,9 @@
       E.undoMove(board, h.move);
       turnRed = h.red;
     }
+    posHashes.length = history.length + 1;
+    lastCapPly = 0;
+    for (let i = history.length - 1; i >= 0; i--) { if (history[i].cap) { lastCapPly = i + 1; break; } }
     selected = -1; selMoves = []; cachedLegal = null; checkSq = -1;
     lastMove = history.length ? history[history.length - 1].move : null;
     lastInfo = null;
@@ -562,6 +606,9 @@
     restart: newGame,
     undo: undo,
     setLevel: function (k) { if (LEVELS[k]) prefs.level = k; },
+    hashes: function () { return posHashes; },
+    loopNow: function () { return detectLoop(); },
+    checkState: function () { checkState(); },
     note: function (from, to) { return moveToChinese(board, E.mk(from, to, board[to]), turnRed); }
   };
 })();
