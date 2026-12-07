@@ -203,12 +203,12 @@
 
   const PST_N = mkPST(function (r, c) {
     const cen = 4 - Math.abs(c - 4);
-    let v = cen * 7 + (r <= 4 ? (4 - r) * 3 : 0);
+    let v = cen * 7 + (r <= 4 ? (4 - r) * 2 : 0);
     if (c === 0 || c === 8) v -= 8;
     return v;
   });
-  const PST_C = mkPST(function (r, c) { return (4 - Math.abs(c - 4)) * 4 + (r <= 4 ? 3 : 0); });
-  const PST_R = mkPST(function (r, c) { return (4 - Math.abs(c - 4)) * 3 + (r <= 4 ? (6 - r) : 0); });
+  const PST_C = mkPST(function (r, c) { return (4 - Math.abs(c - 4)) * 4; });
+  const PST_R = mkPST(function (r, c) { return (4 - Math.abs(c - 4)) * 3 + (r <= 4 ? Math.max(0, 4 - r) : 0); });
   const PST_Z = new Int16Array(90);
   const PST = [null, PST_Z, PST_Z, PST_Z, PST_N, PST_R, PST_C, PST_P];
 
@@ -454,17 +454,22 @@
   /* ---------------- 搜索 ---------------- */
 
   let nodes = 0, deadline = 0, aborted = false, QS_MAX = 3;
+  let killers = [];
 
-  function orderMoves(b, moves) {
+  function orderMoves(b, moves, ply) {
     const n = moves.length;
     if (n < 2) return moves;
+    const k1 = (ply != null && ply >= 0 && killers[ply]) ? killers[ply][0] : 0;
+    const k2 = (ply != null && ply >= 0 && killers[ply]) ? killers[ply][1] : 0;
     const sc = new Int32Array(n);
     for (let i = 0; i < n; i++) {
       const m = moves[i], cap = mCap(m);
       if (cap) {
         const atk = b[mFrom(m)]; const at = atk > 0 ? atk : -atk;
         sc[i] = 100000 + VAL[cap > 0 ? cap : -cap] * 16 - (at > 0 ? VAL[at] : 0);
-      } else sc[i] = 0;
+      } else if (m === k1) sc[i] = 90000;
+      else if (m === k2) sc[i] = 80000;
+      else sc[i] = 0;
     }
     for (let i = 1; i < n; i++) {
       const m = moves[i], s = sc[i];
@@ -510,7 +515,7 @@
       return quiesce(b, red, alpha, beta, 0);
     }
     const moves = genMoves(b, red, []);
-    orderMoves(b, moves);
+    orderMoves(b, moves, ply);
     let best = -INF, any = false;
     for (let i = 0; i < moves.length; i++) {
       const m = moves[i];
@@ -523,7 +528,13 @@
       if (aborted) return 0;
       if (v > best) best = v;
       if (v > alpha) alpha = v;
-      if (alpha >= beta) break;
+      if (alpha >= beta) {
+        if (!mCap(m)) {   // 杀手着法：让同一层的安静着法优先尝试
+          const k = killers[ply] || (killers[ply] = [-1, -1]);
+          if (k[0] !== m) { k[1] = k[0]; k[0] = m; }
+        }
+        break;
+      }
     }
     if (!any) return -MATE + ply;   // 被将死 / 困毙
     return best;
@@ -535,6 +546,7 @@
     deadline = t0 + (cfg.time || 500);
     aborted = false;
     nodes = 0;
+    killers = [];
     QS_MAX = cfg.qs == null ? 3 : cfg.qs;
 
     const roots = legalMoves(b, red);
@@ -546,7 +558,7 @@
       };
     }
 
-    let ordered = orderMoves(b, roots.slice());
+    let ordered = orderMoves(b, roots.slice(), -1);
     let bestMove = ordered[0], bestScore = -INF, reached = 0;
 
     for (let d = 1; d <= cfg.depth; d++) {
@@ -590,6 +602,23 @@
     return { move: bestMove, depth: reached, nodes: nodes, score: bestScore, elapsed: now() - t0 };
   }
 
+  // 调试：列出根节点每个走法的分数（无限窗，精确）
+  function rootScores(b, red, cfg) {
+    deadline = now() + (cfg.time || 4000);
+    aborted = false; nodes = 0; QS_MAX = cfg.qs == null ? 3 : cfg.qs;
+    const roots = legalMoves(b, red);
+    const res = [];
+    for (let i = 0; i < roots.length; i++) {
+      doMove(b, roots[i]);
+      const v = -negamax(b, !red, (cfg.depth || 3) - 1, -INF, INF, 1);
+      undoMove(b, roots[i]);
+      if (aborted) break;
+      res.push({ m: roots[i], v: v });
+    }
+    res.sort(function (x, y) { return y.v - x.v; });
+    return { res: res, aborted: aborted, nodes: nodes };
+  }
+
   function perft(b, red, depth) {
     if (depth === 0) return 1;
     const moves = legalMoves(b, red);
@@ -618,6 +647,7 @@
     evaluate: evaluate,
     chooseMove: chooseMove,
     perft: perft,
+    rootScores: rootScores,
     mk: mk,
     mFrom: mFrom,
     mTo: mTo,
