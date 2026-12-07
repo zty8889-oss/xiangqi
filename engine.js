@@ -285,6 +285,41 @@
     return out;
   }
 
+  /* ---------------- 局面哈希（用于重复局面/循环判断） ---------------- */
+
+  const Z = [];
+  (function () {
+    let seed = 0x2545F491 | 0;
+    function rnd() {
+      seed ^= seed << 13; seed |= 0;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5; seed |= 0;
+      return seed | 0;
+    }
+    for (let p = 0; p < 15; p++) {
+      const arr = new Int32Array(90);
+      for (let i = 0; i < 90; i++) arr[i] = rnd();
+      Z.push(arr);
+    }
+  })();
+  const ZSIDE = 0x5f3a7c21 | 0;
+
+  function hashOf(b, red) {
+    let h = 0;
+    for (let i = 0; i < 90; i++) { const p = b[i]; if (p) h ^= Z[p + 7][i]; }
+    if (!red) h ^= ZSIDE;
+    return h | 0;
+  }
+
+  // 走一步后的哈希（b 为走之前的棋盘，含换边）
+  function stepHash(h, b, m) {
+    const f = m & 255, t = (m >> 8) & 255;
+    const p = b[f], cap = b[t];
+    let h2 = h ^ Z[p + 7][f] ^ Z[p + 7][t];
+    if (cap) h2 ^= Z[cap + 7][t];
+    return (h2 ^ ZSIDE) | 0;
+  }
+
   /* ---------------- 评估 ---------------- */
 
   function evaluate(b) {
@@ -354,9 +389,16 @@
     return alpha;
   }
 
-  function negamax(b, red, depth, alpha, beta, ply) {
+  const path = new Int32Array(64);
+
+  function negamax(b, red, depth, alpha, beta, ply, h) {
     if (aborted) return 0;
     if ((++nodes & 1023) === 0 && now() > deadline) { aborted = true; return 0; }
+    // 搜索路径内出现重复局面 → 按和棋处理，避免“来回捉子”式循环
+    if (h != null) {
+      for (let k = 0; k < ply; k++) if (path[k] === h) return 0;
+      path[ply] = h;
+    }
     if (depth <= 0) {
       if (QS_MAX <= 0) return red ? evaluate(b) : -evaluate(b);
       return quiesce(b, red, alpha, beta, 0);
@@ -366,11 +408,12 @@
     let best = -INF, any = false;
     for (let i = 0; i < moves.length; i++) {
       const m = moves[i];
+      const h2 = h == null ? null : stepHash(h, b, m);
       doMove(b, m);
       const ks = findKing(b, red);
       if (ks < 0 || isAttacked(b, ks, !red)) { undoMove(b, m); continue; }
       any = true;
-      const v = -negamax(b, !red, depth - 1, -beta, -alpha, ply + 1);
+      const v = -negamax(b, !red, depth - 1, -beta, -alpha, ply + 1, h2);
       undoMove(b, m);
       if (aborted) return 0;
       if (v > best) best = v;
@@ -398,6 +441,10 @@
 
     const roots = legalMoves(b, red);
     if (roots.length === 0) return { move: null, depth: 0, nodes: 0, elapsed: 0 };
+
+    const h0 = hashOf(b, red);
+    path[0] = h0;
+    const recent = cfg.recent && cfg.recent.length ? cfg.recent : null;
     if (cfg.blunder && Math.random() < cfg.blunder) {
       return {
         move: roots[(Math.random() * roots.length) | 0],
@@ -417,12 +464,18 @@
       const scored = [];
       for (let i = 0; i < ordered.length; i++) {
         const m = ordered[i];
+        const h1 = stepHash(h0, b, m);
+        let rep = 0;
+        if (recent) for (let r = 0; r < recent.length; r++) if (recent[r] === h1) rep++;
         doMove(b, m);
-        const v = (cfg.wide || i === 0)
-          ? -negamax(b, !red, d - 1, -INF, INF, 1)
-          : -negamax(b, !red, d - 1, -INF, -alpha, 1);
+        let v = (cfg.wide || i === 0)
+          ? -negamax(b, !red, d - 1, -INF, INF, 1, h1)
+          : -negamax(b, !red, d - 1, -INF, -alpha, 1, h1);
         undoMove(b, m);
         if (aborted) break;
+        // 重复局面：再来一次就是三次重复（判和/判负），按和棋估；重复过一次扣分，避免来回磨
+        if (rep >= 2) v = Math.min(v, 0);
+        else if (rep === 1) v -= 120;
         scored.push([m, v]);
         if (v > localScore) { localScore = v; localBest = m; }
         if (v > alpha) alpha = v;
@@ -455,9 +508,12 @@
     aborted = false; nodes = 0; QS_MAX = cfg.qs == null ? 3 : cfg.qs;
     const roots = legalMoves(b, red);
     const res = [];
+    const h0 = hashOf(b, red);
+    path[0] = h0;
     for (let i = 0; i < roots.length; i++) {
+      const h1 = stepHash(h0, b, roots[i]);
       doMove(b, roots[i]);
-      const v = -negamax(b, !red, (cfg.depth || 3) - 1, -INF, INF, 1);
+      const v = -negamax(b, !red, (cfg.depth || 3) - 1, -INF, INF, 1, h1);
       undoMove(b, roots[i]);
       if (aborted) break;
       res.push({ m: roots[i], v: v });
@@ -495,6 +551,8 @@
     chooseMove: chooseMove,
     perft: perft,
     rootScores: rootScores,
+    hashOf: hashOf,
+    stepHash: stepHash,
     mk: mk,
     mFrom: mFrom,
     mTo: mTo,
